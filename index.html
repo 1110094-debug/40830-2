@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>對對碰：記憶挑戰 (4x4)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', '微軟正黑體', sans-serif;
+            /* 柔和的淺藍色漸變背景 */
+            background-color: #e0f7fa; 
+            background-image: linear-gradient(to top right, #e0f7fa, #ffffff);
+        }
+        #gameCanvas {
+            /* 清新淺藍色邊框，更圓潤的邊角 */
+            border: 6px solid #4FC3F7; 
+            border-radius: 16px; 
+            background-color: #E1F5FE; /* 淺藍色背景 */
+            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.25); /* 更明顯的陰影 */
+            touch-action: none;
+            /* 調整高度以匹配 4x4 網格 (400x400) */
+            width: 400px; 
+            height: 400px; 
+            transition: transform 0.3s ease-in-out;
+        }
+        #gameCanvas:hover {
+            transform: translateY(-5px); /* 懸停動畫 */
+        }
+        /* 由於移除了倒數計時，計時警告樣式已不再使用，但保留以防未來需要 */
+        .timer-warning {
+            animation: none; 
+            color: inherit;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <h1 class="text-4xl font-bold text-gray-800 mb-6">🧠 對對碰：記憶挑戰 (4x4) ⏱️</h1>
+    
+    <div class="flex flex-col md:flex-row items-center justify-center space-y-6 md:space-y-0 md:space-x-8">
+        
+        <!-- Score and Info Card - 提升質感 -->
+        <div id="infoCard" class="bg-white p-6 rounded-2xl shadow-xl w-full max-w-xs transition duration-300 border-t-4 border-sky-400">
+            <h2 class="text-2xl font-semibold text-gray-700 mb-3">遊戲資訊</h2>
+            
+            <!-- 計時器顯示 - 現在顯示正向計時 (秒錶) -->
+            <div id="timerDisplay" class="text-4xl font-extrabold text-red-500 mb-4">時間: 0</div>
+            
+            <!-- 資訊文字變為較深的藍色 -->
+            <div id="matchesDisplay" class="text-2xl font-extrabold text-blue-700 mb-2">已配對: 0 / 8</div> 
+            <div id="movesDisplay" class="text-xl font-semibold text-gray-600 mb-4">移動次數: 0</div>
+            
+            <!-- 狀態文字使用更活潑的青綠色 -->
+            <div id="gameStatus" class="text-lg text-teal-600 font-bold mb-3">點擊開始！</div>
+
+            <!-- 更新說明文字，移除時間限制 -->
+            <p class="text-sm text-gray-500 mb-3">目標：以最少移動次數完成所有配對。</p>
+            
+            <!-- 開始按鈕變為更具吸引力的漸變色 -->
+            <button id="startButton" class="w-full bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-600 hover:to-cyan-600 text-white font-extrabold py-3 rounded-xl transition duration-300 shadow-lg transform hover:scale-[1.02]">
+                開始挑戰
+            </button>
+        </div>
+
+        <!-- Game Canvas -->
+        <div class="relative">
+            <!-- 畫布尺寸調整為 400x400 以適應 4x4 網格 -->
+            <canvas id="gameCanvas" width="400" height="400"></canvas>
+            
+            <!-- 勝利/失敗訊息覆蓋層 -->
+            <div id="messageOverlay" class="hidden absolute inset-0 bg-gray-900 bg-opacity-80 flex items-center justify-center rounded-xl">
+                <div class="text-center p-8 bg-white rounded-lg shadow-2xl">
+                    <h2 id="finalMessage" class="text-3xl font-bold text-green-600 mb-4">🎉 恭喜你，配對成功！ 🎉</h2>
+                    <p id="finalScore" class="text-xl text-gray-700 mb-6">總移動次數：0</p>
+                    <!-- 重啟按鈕變為綠色漸變 -->
+                    <button id="restartButton" class="bg-gradient-to-r from-teal-500 to-green-500 hover:from-teal-600 hover:to-green-600 text-white font-bold py-3 px-6 rounded-xl transition duration-200 shadow-xl">
+                        再來一局
+                    </button>
+                </div>
+            </div>
+        </div>
+        
+    </div>
+
+    <script>
+        // 獲取 Canvas 和上下文
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const matchesDisplay = document.getElementById('matchesDisplay');
+        const movesDisplay = document.getElementById('movesDisplay');
+        const gameStatus = document.getElementById('gameStatus');
+        const startButton = document.getElementById('startButton');
+        const messageOverlay = document.getElementById('messageOverlay');
+        const finalMessage = document.getElementById('finalMessage'); 
+        const finalScore = document.getElementById('finalScore');
+        const restartButton = document.getElementById('restartButton');
+        const timerDisplay = document.getElementById('timerDisplay'); 
+
+        // 遊戲配置 (4x4 grid = 16 tiles = 8 pairs)
+        const COLS = 4; // 列數
+        const ROWS = 4; // 行數已增加為 4
+        const TILE_SIZE = canvas.width / COLS; // 100px
+        const FLIP_DELAY = 800; // 翻回延遲
+        const PEEK_DURATION = 3000; // 記憶預覽時間 3 秒
+
+        // 8 種圖案 (用於配對) - 動物 emoji (需 8 種)
+        const TILE_TYPES = [
+            '🐈', '🐕', '🐼', '🦁', '🦉', '🦊', '🐘', '🐒'
+        ];
+        
+        let gameGrid = []; // 實際圖案 (4x4)
+        let matched = []; // 已配對的狀態 (4x4 boolean)
+        let flippedTiles = []; // 當前已翻開的方塊 {row, col}
+        let moves = 0; // 移動次數 (嘗試配對的次數)
+        let matchesFound = 0; // 成功配對的組數 (最大 8)
+        let isProcessing = false; // 正在處理配對或翻回動畫
+        let gameRunning = false; // 遊戲是否在進行中
+        let isPeeking = false; // 是否處於記憶預覽階段
+        
+        // 計時器變數 (秒錶模式)
+        let elapsedTime = 0; // 記錄經過時間 (秒)
+        let timerInterval = null; 
+        
+        // --- 輔助繪圖函數 ---
+
+        /**
+         * 繪製圓角矩形
+         */
+        function roundRect(ctx, x, y, w, h, radius) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + w - radius, y);
+            ctx.arcTo(x + w, y, x + w, y + radius, radius);
+            ctx.lineTo(x + w, y + h - radius);
+            ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
+            ctx.lineTo(x + radius, y + h);
+            ctx.arcTo(x, y + h, x, y + h - radius, radius);
+            ctx.lineTo(x, y + radius);
+            ctx.arcTo(x, y, x + radius, y, radius);
+            ctx.closePath();
+        }
+
+        // --- 核心遊戲功能 ---
+        
+        /**
+         * 啟動秒錶 (正向計時)
+         */
+        function startStopwatch() {
+            clearInterval(timerInterval); // 清除舊的計時器
+            elapsedTime = 0; // 重設時間
+            timerDisplay.classList.remove('timer-warning');
+
+            timerInterval = setInterval(() => {
+                elapsedTime++; // 每秒增加
+                updateDisplay();
+            }, 1000);
+        }
+
+        /**
+         * 結束遊戲 (勝利或失敗)
+         * @param {boolean} win - 是否勝利
+         */
+        function endGame(win) {
+            clearInterval(timerInterval); // 停止計時
+            gameRunning = false;
+            isProcessing = true; // 鎖定點擊
+
+            if (win) {
+                finalMessage.textContent = '🎉 恭喜你，配對成功！ 🎉';
+                finalMessage.classList.remove('text-red-600');
+                finalMessage.classList.add('text-green-600');
+                // 顯示總耗時
+                finalScore.textContent = `總移動次數：${moves}，總耗時：${elapsedTime} 秒`; 
+                restartButton.textContent = '再來一局';
+            } else {
+                // 由於移除了時間限制，此分支主要用於未來可能的其他失敗條件
+                finalMessage.textContent = '挑戰結束 😭'; 
+                finalMessage.classList.remove('text-green-600');
+                finalMessage.classList.add('text-red-600');
+                finalScore.textContent = `你在 ${moves} 次移動中找到了 ${matchesFound} 組配對。`;
+                restartButton.textContent = '重新挑戰';
+            }
+            messageOverlay.classList.remove('hidden');
+        }
+
+        /**
+         * 隨機洗牌並生成配對網格數據 (不啟動遊戲)
+         */
+        function resetGridData() {
+            // 創建 8 組配對，共 16 個圖案
+            let allTiles = [...TILE_TYPES, ...TILE_TYPES];
+            
+            // Fisher-Yates 洗牌算法
+            for (let i = allTiles.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [allTiles[i], allTiles[j]] = [allTiles[j], allTiles[i]];
+            }
+
+            // 填充遊戲網格和 matched 狀態
+            gameGrid = [];
+            matched = [];
+            let tileIndex = 0;
+            for (let r = 0; r < ROWS; r++) {
+                gameGrid[r] = [];
+                matched[r] = [];
+                for (let c = 0; c < COLS; c++) {
+                    gameGrid[r][c] = allTiles[tileIndex++];
+                    matched[r][c] = false;
+                }
+            }
+            
+            // 重設瞬時狀態
+            flippedTiles = [];
+            moves = 0;
+            matchesFound = 0;
+            isProcessing = false;
+            isPeeking = false; 
+        }
+
+
+        /**
+         * 啟動遊戲 (初始化數據並開始秒錶)
+         */
+        function initializeGame() {
+            resetGridData();
+            gameRunning = false; // 初始狀態為暫停，進行預覽
+            isPeeking = true; // 進入預覽模式
+            
+            updateDisplay();
+            gameStatus.textContent = '記憶中... 3 秒後開始挑戰！';
+            messageOverlay.classList.add('hidden');
+            drawGrid(); // 繪製所有圖案
+
+            // 3 秒後結束預覽，開始遊戲和計時
+            setTimeout(() => {
+                isPeeking = false; // 退出預覽模式
+                gameRunning = true; // 遊戲開始
+                gameStatus.textContent = '遊戲進行中...';
+                startStopwatch(); // 啟動秒錶
+                drawGrid(); // 隱藏所有圖案
+            }, PEEK_DURATION);
+        }
+
+
+        /**
+         * 繪製網格上的所有方塊
+         */
+        function drawGrid() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 繪製輕微的網格線
+            ctx.strokeStyle = '#CFD8DC'; 
+            ctx.lineWidth = 1;
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const x = c * TILE_SIZE;
+                    const y = r * TILE_SIZE;
+                    const tile = gameGrid[r][c];
+
+                    // 判斷方塊是否翻開 (預覽中 OR 已配對 OR 正在翻開)
+                    const isFlipped = isPeeking || matched[r][c] || flippedTiles.some(t => t.row === r && t.col === c);
+
+                    // 1. 方塊主體參數
+                    const padding = 4;
+                    const innerX = x + padding;
+                    const innerY = y + padding;
+                    const innerWidth = TILE_SIZE - 2 * padding;
+                    const innerHeight = TILE_SIZE - 2 * padding;
+                    const cornerRadius = 8; // 圓角
+
+                    if (!isFlipped) {
+                        // 繪製未翻開的方塊 (淺藍色覆蓋)
+                        ctx.fillStyle = '#4FC3F7'; // Medium light blue
+                        ctx.strokeStyle = '#4FC3F7'; // Same color border
+                        ctx.lineWidth = 2;
+                        
+                        roundRect(ctx, innerX, innerY, innerWidth, innerHeight, cornerRadius);
+                        ctx.fill();
+                        ctx.stroke();
+
+                        // 增加一個輕微的陰影效果（模擬）
+                        ctx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+                        roundRect(ctx, innerX, innerY, innerWidth, innerHeight, cornerRadius);
+                        ctx.fill();
+
+                    } else {
+                        // 繪製已翻開或已配對的方塊 (白色背景)
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.strokeStyle = '#ECEFF1'; // Very light gray border
+                        ctx.lineWidth = 2;
+                        roundRect(ctx, innerX, innerY, innerWidth, innerHeight, cornerRadius);
+                        ctx.fill();
+                        ctx.stroke();
+
+                        // 繪製圖案 (增大字體)
+                        ctx.font = `bold ${TILE_SIZE * 0.7}px 'Inter', '微軟正黑體', sans-serif`; // 增大字體，使用粗體，並指定字體
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(tile, x + TILE_SIZE / 2, y + TILE_SIZE / 2);
+                    }
+                    
+                    // 繪製狀態邊框 (邊框在最上層)
+                    if (matched[r][c]) {
+                        // 配對成功標記 (綠色)
+                        ctx.strokeStyle = '#66BB6A'; 
+                        ctx.lineWidth = 4;
+                        roundRect(ctx, innerX, innerY, innerWidth, innerHeight, cornerRadius);
+                        ctx.stroke();
+                    } else if (flippedTiles.some(t => t.row === r && t.col === c)) {
+                        // 翻開中標記 (亮黃色)
+                        ctx.strokeStyle = '#FFCA28'; 
+                        ctx.lineWidth = 4;
+                        roundRect(ctx, innerX, innerY, innerWidth, innerHeight, cornerRadius);
+                        ctx.stroke();
+                    }
+                }
+            }
+        }
+
+        /**
+         * 處理點擊事件
+         */
+        function handleClick(event) {
+            // 增加對 isPeeking 的檢查
+            if (isProcessing || !gameRunning || isPeeking) return; 
+
+            // 獲取點擊位置
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const clientX = event.clientX || event.touches[0].clientX;
+            const clientY = event.clientY || event.touches[0].clientY;
+            
+            const x = (clientX - rect.left) * scaleX;
+            const y = (clientY - rect.top) * scaleY;
+
+            // 轉換為網格座標
+            const c = Math.floor(x / TILE_SIZE);
+            const r = Math.floor(y / TILE_SIZE);
+            
+            if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+            
+            // 1. 如果已配對或已翻開，則忽略點擊
+            if (matched[r][c] || flippedTiles.some(t => t.row === r && t.col === c)) {
+                return;
+            }
+
+            // 2. 翻開新的方塊
+            flippedTiles.push({ row: r, col: c });
+            drawGrid();
+
+            // 3. 檢查是否翻開了兩張
+            if (flippedTiles.length === 2) {
+                isProcessing = true;
+                moves++;
+                updateDisplay();
+
+                setTimeout(checkMatch, FLIP_DELAY);
+            }
+        }
+        
+        /**
+         * 檢查兩張翻開的牌是否配對成功
+         */
+        function checkMatch() {
+            const t1 = flippedTiles[0];
+            const t2 = flippedTiles[1];
+
+            if (gameGrid[t1.row][t1.col] === gameGrid[t2.row][t2.col]) {
+                // 配對成功
+                matched[t1.row][t1.col] = true;
+                matched[t2.row][t2.col] = true;
+                matchesFound++;
+                gameStatus.textContent = '配對成功！繼續尋找...';
+                
+                // 檢查勝利條件
+                if (matchesFound === (COLS * ROWS) / 2) {
+                    endGame(true); // 遊戲勝利
+                }
+
+            } else {
+                // 配對失敗
+                gameStatus.textContent = '圖案不符，請再試一次。';
+            }
+
+            // 清除翻開狀態，並允許下一次點擊
+            flippedTiles = [];
+            isProcessing = false;
+            drawGrid();
+        }
+
+        /**
+         * 更新資訊顯示
+         */
+        function updateDisplay() {
+            // 顯示經過時間 (秒錶)
+            timerDisplay.textContent = `時間: ${elapsedTime}`; 
+            // 更新已配對的總數顯示為 8 (4*4/2)
+            matchesDisplay.textContent = `已配對: ${matchesFound} / ${COLS * ROWS / 2}`;
+            movesDisplay.textContent = `移動次數: ${moves}`;
+        }
+        
+        // --- 事件監聽和初始化 ---
+        
+        // 滑鼠點擊
+        canvas.addEventListener('mousedown', handleClick);
+        // 觸摸事件（適用於行動裝置）
+        canvas.addEventListener('touchstart', (e) => {
+            // 防止觸摸事件的預設行為（如滾動）
+            e.preventDefault(); 
+            handleClick(e);
+        });
+        
+        // 開始按鈕
+        startButton.addEventListener('click', () => {
+            initializeGame(); 
+        });
+
+        // 重啟按鈕
+        restartButton.addEventListener('click', () => {
+            initializeGame(); 
+        });
+
+        // 頁面載入時的初始狀態
+        function setupInitialState() {
+            clearInterval(timerInterval);
+            elapsedTime = 0; // 重設經過時間
+            gameRunning = false;
+            moves = 0;
+            matchesFound = 0;
+            
+            resetGridData(); 
+            
+            updateDisplay();
+            gameStatus.textContent = '點擊開始！';
+            messageOverlay.classList.add('hidden');
+            drawGrid();
+        }
+
+        window.onload = setupInitialState; // 確保在載入完成後設置初始狀態
+
+    </script>
+</body>
+</html>
